@@ -5379,11 +5379,14 @@ class BZRWebSocketServer:
     async def _refuse_auth(self, ws: Any, user_id: str, reason: str, info: dict[str, Any] | None = None, name: str = "") -> None:
         # Same shape as the upstream steam-without-ticket refusal: the client
         # shows a failed login and retries the websocket on its own timer.
+        # "reason" is an addition: stock clients ignore it, OpenShim shows it
+        # to the player (the stock client only reconnects every 5 s, silently).
         self.state.access.denied_total += 1
         ip = self._ws_ip(ws)
         self.state.audit.write("auth_denied", id=user_id, name=name or None, ip=ip, reason=reason, **(info or {}))
         self.state.record_stdout_entry("warn", f"Access refused {user_id} from {ip}: {reason}")
-        await self.send(ws, "OnAuthorization", {"type": "OnAuthorization", "time": utc_now_str(), "success": False, "id": user_id})
+        await self.send(ws, "OnAuthorization", {"type": "OnAuthorization", "time": utc_now_str(), "success": False,
+                                                "id": user_id, "reason": reason})
         await self._close_quietly(ws, 4002)
 
     async def _admit(self, ws: Any, user_id: str, name: str, key: str, info: dict[str, Any] | None = None,
