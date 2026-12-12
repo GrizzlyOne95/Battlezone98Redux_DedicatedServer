@@ -373,6 +373,8 @@ async def test_community_identity(tmp: Path) -> None:
     ws, s = await login_out("G1", communityKey=key2)
     check(s is None and rig.state.access.identities["G1"].get("failedAttempts") == 1,
           "wrong key is refused and counted")
+    check(ws.sent[-1]["data"].get("reason") == "community key mismatch",
+          "refusal tells the client why (OpenShim shows it to the player)")
     _, s = await login_out("G2", communityKey="short")
     check(s is None and "G2" not in rig.state.access.identities, "malformed key is refused")
     ws, s = await rig.login("0", "Web", authtype="web", communityKey=key1)
