@@ -30,6 +30,7 @@ import hmac
 import ipaddress
 import json
 import logging
+import math
 import os
 from pathlib import Path
 import re
@@ -59,6 +60,8 @@ ConnectionClosed: type[BaseException] = _ConnectionClosedPlaceholder
 
 DEFAULT_WS_HOST = "0.0.0.0"
 DEFAULT_WS_PORT = 1337
+DEFAULT_WS_PING_INTERVAL = 20
+DEFAULT_WS_PING_TIMEOUT = 120.0
 DEFAULT_UDP_HOST = "0.0.0.0"
 DEFAULT_UDP_PORT = 1338
 DEFAULT_RELAY_HOST = "0.0.0.0"
@@ -7523,14 +7526,15 @@ async def run_server(args: argparse.Namespace) -> None:
             autosave_loop(stop_event, state, args.autosave_seconds, logger.getChild("autosave"))
         )
 
+        ws_ping_timeout = None if args.ws_ping_timeout == 0 else args.ws_ping_timeout
         ws_listener = await _bind_or_explain(
             "lobby WebSocket (TCP)", args.ws_host, args.ws_port,
             websockets.serve(
                 ws_server.handler,
                 args.ws_host,
                 args.ws_port,
-                ping_interval=20,
-                ping_timeout=30,
+                ping_interval=DEFAULT_WS_PING_INTERVAL,
+                ping_timeout=ws_ping_timeout,
                 max_size=2**20,
             ),
         )
@@ -7625,6 +7629,17 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                         help="No-op flag so the packaged exe runs the server with otherwise default settings")
     parser.add_argument("--ws-host", default=DEFAULT_WS_HOST, help=f"WebSocket bind host (default: {DEFAULT_WS_HOST})")
     parser.add_argument("--ws-port", type=int, default=DEFAULT_WS_PORT, help=f"WebSocket bind port (default: {DEFAULT_WS_PORT})")
+    ws_ping_timeout_env = os.getenv("BZR_WS_PING_TIMEOUT", "").strip()
+    parser.add_argument(
+        "--ws-ping-timeout",
+        type=float,
+        default=ws_ping_timeout_env if ws_ping_timeout_env else DEFAULT_WS_PING_TIMEOUT,
+        help=(
+            f"WebSocket keepalive pong timeout in seconds (default: {DEFAULT_WS_PING_TIMEOUT:g}, "
+            "env BZR_WS_PING_TIMEOUT; 0 disables the timeout). Larger values tolerate long "
+            "client mission loads at the cost of slower passive dead-connection cleanup."
+        ),
+    )
     parser.add_argument("--lan-discovery", action="store_true",
                         help="Advertise this lobby service to OpenShim LAN browsers (IPv4 local sources only; default off)")
     parser.add_argument("--lan-discovery-port", type=int, default=DISCOVERY_PORT,
@@ -7774,6 +7789,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             args.state_file = str(exe_dir / DEFAULT_STATE_FILE)
         if args.audit_log == DEFAULT_AUDIT_LOG:
             args.audit_log = str(exe_dir / DEFAULT_AUDIT_LOG)
+    if not math.isfinite(args.ws_ping_timeout) or args.ws_ping_timeout < 0:
+        parser.error("--ws-ping-timeout must be a finite number >= 0")
     if (args.relay_pair_port_start, args.relay_pair_port_end) != (0, 0) and not (
             1 <= args.relay_pair_port_start <= args.relay_pair_port_end <= 65535):
         parser.error("relay pair port bounds must both be 0 (ephemeral) or an inclusive range within 1-65535")

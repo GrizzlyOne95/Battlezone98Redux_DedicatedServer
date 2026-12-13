@@ -12,12 +12,14 @@ import asyncio
 import errno
 import json
 import logging
+import os
 from pathlib import Path
 import socket
 import tempfile
 from types import SimpleNamespace
 from typing import Any
 import unittest
+from unittest import mock
 
 import sys
 ROOT = Path(__file__).resolve().parents[1]
@@ -227,6 +229,68 @@ class StartupTests(unittest.TestCase):
         self.assertIn("already in use", message)
         denied = describe_bind_error("relay UDP", "0.0.0.0", 80, OSError(errno.EACCES, "denied"))
         self.assertIn("permission denied", denied)
+
+    def test_ws_ping_timeout_default_env_cli_and_validation(self):
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("BZR_WS_PING_TIMEOUT", None)
+            self.assertEqual(server.parse_args([]).ws_ping_timeout, 120.0)
+            self.assertEqual(server.parse_args(["--ws-ping-timeout", "0"]).ws_ping_timeout, 0.0)
+
+        with mock.patch.dict(os.environ, {"BZR_WS_PING_TIMEOUT": "90"}, clear=False):
+            self.assertEqual(server.parse_args([]).ws_ping_timeout, 90.0)
+            self.assertEqual(server.parse_args(["--ws-ping-timeout", "45"]).ws_ping_timeout, 45.0)
+
+        for bad in ("-1", "nan", "inf", "not-a-number"):
+            with mock.patch("sys.stderr"):
+                with self.assertRaises(SystemExit):
+                    server.parse_args(["--ws-ping-timeout", bad])
+
+    def test_run_server_passes_ws_keepalive_settings(self):
+        class _Captured(Exception):
+            pass
+
+        async def run_case(argv: list[str]) -> dict[str, Any]:
+            captured: dict[str, Any] = {}
+
+            async def fake_serve(*_args: Any, **kwargs: Any) -> Any:
+                captured.update(kwargs)
+                raise _Captured()
+
+            with tempfile.TemporaryDirectory() as tmp:
+                args = server.parse_args([
+                    "--ws-host", "127.0.0.1",
+                    "--ws-port", "0",
+                    "--udp-host", "127.0.0.1",
+                    "--udp-port", "0",
+                    "--disable-relay",
+                    "--health-port", "0",
+                    "--audit-log", "",
+                    "--state-file", str(Path(tmp) / "state.json"),
+                    *argv,
+                ])
+                fake_ws_mod = SimpleNamespace(serve=fake_serve)
+                with mock.patch.object(server, "websockets", fake_ws_mod):
+                    logging.disable(logging.CRITICAL)
+                    try:
+                        with self.assertRaises(_Captured):
+                            await server.run_server(args)
+                    finally:
+                        logging.disable(logging.NOTSET)
+            return captured
+
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("BZR_WS_PING_TIMEOUT", None)
+            default_kwargs = asyncio.run(run_case([]))
+            self.assertEqual(default_kwargs["ping_interval"], 20)
+            self.assertEqual(default_kwargs["ping_timeout"], 120.0)
+
+            custom_kwargs = asyncio.run(run_case(["--ws-ping-timeout", "75"]))
+            self.assertEqual(custom_kwargs["ping_interval"], 20)
+            self.assertEqual(custom_kwargs["ping_timeout"], 75.0)
+
+            disabled_kwargs = asyncio.run(run_case(["--ws-ping-timeout", "0"]))
+            self.assertEqual(disabled_kwargs["ping_interval"], 20)
+            self.assertIsNone(disabled_kwargs["ping_timeout"])
 
 
 if __name__ == "__main__":
