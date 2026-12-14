@@ -64,6 +64,8 @@ class FakeTransport:
 
 
 class FakeState:
+    sessions_by_user_id: dict[str, Any] = {}  # relay NAT diagnostics look players up here
+
     def record_protocol_event(self, **kwargs: Any) -> None:  # pragma: no cover
         pass
 

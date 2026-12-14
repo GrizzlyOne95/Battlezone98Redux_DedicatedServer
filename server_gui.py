@@ -872,7 +872,7 @@ class ServerGUI:
         )
         self.user_tree = self.make_tree(
             nb, "Players",
-            [("id", "User ID", 160), ("name", "Name", 180), ("auth", "Auth", 150), ("lobby", "Lobby", 70), ("where", "Where", 90), ("wan", "Address", 180), ("admin", "Admin", 60), ("muted", "Muted", 60)],
+            [("id", "User ID", 160), ("name", "Name", 180), ("auth", "Auth", 150), ("lobby", "Lobby", 70), ("where", "Where", 90), ("wan", "Address", 180), ("nat", "NAT", 80), ("admin", "Admin", 60), ("muted", "Muted", 60)],
             buttons=[
                 ("Approve", lambda: self.act_selected(self.user_tree, "approve")),
                 ("Kick", lambda: self.act_selected(self.user_tree, "kick")),
@@ -1726,7 +1726,7 @@ class ServerGUI:
             rows.append((str(u.get("id")), (
                 u.get("id"), name, u.get("authtype", ""), u.get("lobbyId") or "",
                 "lounge" if u.get("inLounge") else ("in lobby" if u.get("lobbyId") else ""),
-                u.get("wanAddress", ""), "yes" if u.get("isAdmin") else "", "yes" if u.get("muted") else "",
+                u.get("wanAddress", ""), u.get("nat", ""), "yes" if u.get("isAdmin") else "", "yes" if u.get("muted") else "",
             )))
         self.fill_tree(self.user_tree, rows)
         if result.get("access"):

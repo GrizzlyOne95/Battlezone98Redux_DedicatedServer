@@ -87,6 +87,8 @@ Allow the game ports through the server firewall. For internet access, forward T
 
 The default shared relay can become ambiguous when a player needs to relay to multiple peers. **Enable separate UDP port per peer pair** in the GUI, use `StartServer.bat`, or pass `--relay-pair-ports` with a fixed range. Four fully relayed players require six pair ports; the sample range has 30 ports shared across all active lobbies.
 
+Each player's NAT type appears in the launcher's **NAT** column, in `/lobbies` (`nat`) and in `/status` (`natTypes` counts). The stock client runs no NAT test, so the server works it out from what it already sends: `open` (public IP on the player's own network card), `nat` (behind NAT, type not known yet), `cone` or `symmetric` (known once the player has been relayed: the relay saw the same, or a different, public port than the UDP 1338 probe), or `unknown`. A symmetric player can't connect directly; the server log notes it once per player.
+
 The official relay association protocol and strict/symmetric-NAT behavior are not yet fully reproduced or qualified. A healthy lobby connection alone does not guarantee that every network pairing can launch a match.
 
 ## Access and privacy

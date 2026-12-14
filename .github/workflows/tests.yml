@@ -45,7 +45,7 @@ jobs:
           for t in robustness_test.py admin_hardening_test.py protocol_parity_test.py \
                    relay_pair_ports_test.py relay_bounded_pair_ports_test.py relay_observability_test.py \
                    native_network_health_test.py network_capture_test.py relay_impairment_test.py \
-                   relay_faultinject_test.py; do
+                   relay_faultinject_test.py nat_diagnostics_test.py; do
             echo "::group::$t"
             python "tests/$t"
             echo "::endgroup::"
