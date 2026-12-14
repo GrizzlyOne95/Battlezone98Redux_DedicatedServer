@@ -3047,6 +3047,9 @@ class UserSession:
     # whenever the monotonic clock read under 10 s (freshly booted hosts).
     chat_notice_stamp: float = float("-inf")
     chat_dropped: int = 0
+    # NAT mapping seen by the relay versus the probe-reported wanAddress:
+    # "" (not relayed yet), "same", "port-changed" or "ip-changed". Runtime only.
+    nat_mapping: str = ""
 
 
 @dataclass
@@ -3844,6 +3847,12 @@ class ServerState:
                 hidden.update(self.SOURCE_ADDRESS_KEYS)
         return {k: self.redact_for(viewer, v) for k, v in data.items() if k not in hidden}
 
+    def nat_type_counts(self) -> dict[str, int]:
+        counts = dict.fromkeys(NAT_LABELS, 0)
+        for s in self.sessions_by_user_id.values():
+            counts[classify_nat(s)] += 1
+        return counts
+
     def metrics(self) -> dict[str, Any]:
         return {
             "activeConnections": len(self.sessions_by_ws),
@@ -3854,6 +3863,7 @@ class ServerState:
             "protocolHistoryCount": len(self.protocol_history),
             "whitelistEntries": len(self.whitelist.get("list", [])),
             "relayRequested": self.relay_requested,
+            "natTypes": self.nat_type_counts(),
             "testMode": self.test_mode,
             "logLevelSetting": self.log_level_setting,
             "stateDirty": self._dirty,
@@ -4160,6 +4170,34 @@ class BZRUDPProtocol(asyncio.DatagramProtocol):
         self.logger.warning("UDP error: %s", exc)
 
 
+NAT_LABELS = ("open", "cone", "symmetric", "nat", "unknown")
+
+
+def classify_nat(session: "UserSession") -> str:
+    """Best-effort NAT type for operators, from what the stock client sends.
+
+    The stock client has no NAT test. Its wanAddress is the mapping the UDP
+    1338 probe saw; when the same socket later reaches the relay (UDP 1339),
+    a different source port means a symmetric NAT (direct P2P will fail).
+    - open: the public IP is on one of the client's own interfaces;
+    - cone: the relay saw the same public ip:port as the probe;
+    - symmetric: the relay saw another port (or IP) for the same socket;
+    - nat: behind NAT, type unknown until the player is relayed;
+    - unknown: no usable wanAddress.
+    """
+    wan = _parse_ipv4_endpoint(session.wan_address)
+    if wan is None:
+        return "unknown"
+    lan_ips = {str(a).strip().rpartition(":")[0] or str(a).strip() for a in session.lan_addresses}
+    if wan[0] in lan_ips:
+        return "open"
+    if session.nat_mapping == "same":
+        return "cone"
+    if session.nat_mapping in ("port-changed", "ip-changed"):
+        return "symmetric"
+    return "nat"
+
+
 def _parse_ipv4_endpoint(value: str) -> tuple[str, int] | None:
     text = str(value or "").strip()
     host, sep, port_text = text.rpartition(":")
@@ -4416,6 +4454,12 @@ class RelayTraceWriter:
             self._fh.close()
 
 
+def _nat_mapping(advertised: tuple[str, int], observed: tuple[str, int]) -> str:
+    if observed == advertised:
+        return "same"
+    return "port-changed" if observed[0] == advertised[0] else "ip-changed"
+
+
 class BZRPairRelayProtocol(asyncio.DatagramProtocol):
     """A dedicated socket supplies the peer-pair association, not the payload."""
 
@@ -4663,6 +4707,22 @@ class BZRRelayProtocol(asyncio.DatagramProtocol):
         for key in expired:
             self._remove_route(key)
             self.expired_route_count += 1
+
+    def _note_nat_mapping(self, user_id: str, advertised: tuple[str, int], observed: tuple[str, int]) -> None:
+        """Record how a player's NAT mapped the relay port versus the probe port."""
+        session = self.state.sessions_by_user_id.get(user_id)
+        if session is None:
+            return
+        mapping = _nat_mapping(advertised, observed)
+        if mapping == session.nat_mapping:
+            return
+        session.nat_mapping = mapping
+        if mapping != "same":
+            message = (f"Player {session.player_name or user_id} is behind a symmetric NAT "
+                       f"(relay saw a different public port than the UDP probe); direct P2P "
+                       f"will fail, so their games need the relay.")
+            self.logger.info(message)
+            self.state.record_stdout_entry("info", message)
 
     def remove_user(self, user_id: str, *, lobby_id: int | None = None) -> None:
         removed = []
@@ -4919,9 +4979,13 @@ class BZRRelayProtocol(asyncio.DatagramProtocol):
 
         route, side = matched
         if side == "a":
+            if route.observed_a != addr:
+                self._note_nat_mapping(route.user_a, route.endpoint_a, addr)
             route.observed_a = addr
             target = route.observed_b or route.endpoint_b
         else:
+            if route.observed_b != addr:
+                self._note_nat_mapping(route.user_b, route.endpoint_b, addr)
             route.observed_b = addr
             target = route.observed_a or route.endpoint_a
         route.last_activity_monotonic = time.monotonic()
@@ -7145,6 +7209,7 @@ def build_lobbies_payload(state: ServerState) -> dict[str, Any]:
             "muted": state.access.is_muted(s.user_id),
             "clientVersion": s.client_version,
             "wanAddress": s.wan_address,
+            "nat": classify_nat(s),
             "lobbyId": s.current_lobby_id,
             "inLounge": s.in_lounge,
             "isAdmin": s.is_admin,
